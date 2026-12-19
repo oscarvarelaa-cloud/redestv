@@ -1,0 +1,25 @@
+name: Compilar APK
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "Dirección del servidor (ej: http://192.168.50.85:8080)"
+        required: true
+        default: "http://192.168.50.85:8080"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - run: gradle assembleDebug -PserverUrl="${{ github.event.inputs.server_url }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RedesTV-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
