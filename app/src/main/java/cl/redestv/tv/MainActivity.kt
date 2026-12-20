@@ -16,6 +16,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
@@ -40,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private val signal = Color.parseColor("#0F7B8A")
     private val amber = Color.parseColor("#B86E00")
     private var player: ExoPlayer? = null
+    private var web: WebView? = null
     private var lastList: JSONObject? = null
     private var lastNotice = ""
     private val prefs by lazy { getSharedPreferences("redestv", MODE_PRIVATE) }
@@ -48,8 +53,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(b)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (player != null) {
-                    stopPlayer()
+                val w = web
+                if (w != null && w.canGoBack()) { w.goBack(); return }
+                if (player != null || w != null) {
+                    stopPlayer(); closeWeb()
                     val l = lastList
                     if (l != null) showList(l, lastNotice) else loadChannels()
                 } else finish()
@@ -59,7 +66,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() { super.onStop(); player?.pause() }
-    override fun onDestroy() { super.onDestroy(); stopPlayer() }
+    override fun onDestroy() { super.onDestroy(); stopPlayer(); closeWeb() }
 
     // ---------- utilidades ----------
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -206,13 +213,13 @@ class MainActivity : AppCompatActivity() {
                 addState(intArrayOf(android.R.attr.state_pressed), shape(lineC, 14))
                 addState(intArrayOf(), shape(cardBg, 14, lineC))
             }
-            setOnClickListener { play(ch) }
+            setOnClickListener { if (ch.optString("kind", "stream") == "web") openWeb(ch) else play(ch) }
             setOnLongClickListener { onFav(); true }
         }
         row.addView(avatar(ch), LinearLayout.LayoutParams(dp(48), dp(48)))
         val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         txt.addView(label(ch.getString("name"), 15f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-        txt.addView(label(ch.getString("category"), 12f, soft).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        txt.addView(label(ch.getString("category") + (if (ch.optString("kind", "stream") == "web") " · sitio oficial" else ""), 12f, soft).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         row.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(10) })
         row.addView(TextView(this).apply {
             text = if (fav) "★" else "☆"; textSize = 22f
@@ -348,6 +355,45 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(frame)
         p.setMediaItem(MediaItem.fromUri(ch.getString("url"))); p.prepare(); p.playWhenReady = true
+    }
+
+    // ---------- canales con enlace oficial: se abre la página de la señal en vivo del propio canal ----------
+    private fun closeWeb() { web?.destroy(); web = null }
+
+    private fun openWeb(ch: JSONObject) {
+        stopPlayer(); closeWeb()
+        val w = WebView(this)
+        web = w
+        w.settings.javaScriptEnabled = true
+        w.settings.domStorageEnabled = true
+        w.settings.mediaPlaybackRequiresUserGesture = false
+        w.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        w.webViewClient = WebViewClient()
+        val frame = FrameLayout(this)
+        val full = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        frame.addView(w, full)
+        w.webChromeClient = object : WebChromeClient() {
+            private var custom: View? = null
+            override fun onShowCustomView(v: View, cb: WebChromeClient.CustomViewCallback) {
+                custom = v; frame.addView(v, full); w.visibility = View.GONE
+            }
+            override fun onHideCustomView() {
+                custom?.let { frame.removeView(it) }; custom = null; w.visibility = View.VISIBLE
+            }
+        }
+        val close = TextView(this).apply {
+            text = "✕ Volver"; textSize = 13f; setTextColor(Color.WHITE)
+            background = shape(Color.parseColor("#B30E1A20"), 16); setPadding(dp(14), dp(8), dp(14), dp(8))
+            isFocusable = true; isClickable = true
+            setOnClickListener {
+                closeWeb(); val l = lastList
+                if (l != null) showList(l, lastNotice) else loadChannels()
+            }
+        }
+        frame.addView(close, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(12); leftMargin = dp(12) })
+        setContentView(frame)
+        w.loadUrl(ch.getString("url"))
     }
 
     private fun stopPlayer() {
