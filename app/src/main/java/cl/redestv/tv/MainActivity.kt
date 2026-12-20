@@ -18,12 +18,15 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
@@ -294,20 +297,56 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
+    // ---------- reproductor con selector de calidad ----------
+    private val qNames = arrayOf("Automática", "Alta (máxima)", "Media (720p)", "Baja (480p)", "Ahorro (360p)")
+    private val qKeys = arrayOf("auto", "alta", "720", "480", "360")
+    private fun qIndex() = qKeys.indexOf(prefs.getString("quality", "auto") ?: "auto").coerceAtLeast(0)
+
+    private fun applyQuality(p: ExoPlayer) {
+        val b = p.trackSelectionParameters.buildUpon().clearVideoSizeConstraints().setForceHighestSupportedBitrate(false)
+        when (qKeys[qIndex()]) {
+            "alta" -> b.setForceHighestSupportedBitrate(true)
+            "720" -> b.setMaxVideoSize(1280, 720)
+            "480" -> b.setMaxVideoSize(854, 480)
+            "360" -> b.setMaxVideoSize(640, 360)
+        }
+        p.trackSelectionParameters = b.build()
+    }
+
     private fun play(ch: JSONObject) {
         stopPlayer()
         val factory = DefaultMediaSourceFactory(
             DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setUserAgent("Mozilla/5.0"))
-        val p = ExoPlayer.Builder(this).setMediaSourceFactory(factory).build()
+        // Empieza asumiendo una buena conexión, para no arrancar en baja resolución.
+        val meter = DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(6_000_000L).build()
+        val load = DefaultLoadControl.Builder().setBufferDurationsMs(20000, 60000, 3000, 6000).build()
+        val p = ExoPlayer.Builder(this).setMediaSourceFactory(factory).setBandwidthMeter(meter).setLoadControl(load).build()
         player = p
+        applyQuality(p)
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Toast.makeText(this@MainActivity, "No se pudo reproducir " + ch.getString("name"), Toast.LENGTH_LONG).show()
             }
         })
         val v = PlayerView(this).apply { this.player = p; setBackgroundColor(Color.BLACK) }
+        val qb = TextView(this).apply {
+            text = "⚙ " + qNames[qIndex()]; textSize = 13f; setTextColor(Color.WHITE)
+            background = shape(Color.parseColor("#B30E1A20"), 16); setPadding(dp(14), dp(8), dp(14), dp(8))
+            isFocusable = true; isClickable = true
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("Calidad de imagen")
+                    .setSingleChoiceItems(qNames, qIndex()) { d, i ->
+                        prefs.edit().putString("quality", qKeys[i]).apply()
+                        applyQuality(p); text = "⚙ " + qNames[i]; d.dismiss()
+                    }.show()
+            }
+        }
+        val frame = FrameLayout(this)
+        frame.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(qb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END).apply { topMargin = dp(12); rightMargin = dp(12) })
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContentView(v)
+        setContentView(frame)
         p.setMediaItem(MediaItem.fromUri(ch.getString("url"))); p.prepare(); p.playWhenReady = true
     }
 
